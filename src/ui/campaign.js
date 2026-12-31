@@ -198,7 +198,7 @@ export function companyBattle(c, cfg) {
   cfg.foes.forEach(f => { const d = ROSTER.find(r => r.id === f.id); seen[f.id] = (seen[f.id] || 0) + 1; const u = new Unit(d, 'B', { arrive: f.arrive, morale: cfg.morale, name: count[f.id] > 1 ? `${d.name} ${seen[f.id]}` : d.name, tac: f.tac }); if (f.pos) u.placePref = f.pos; units.push(u); });
   units.forEach(u => { if (u.side === 'A') u.morale = 'none'; });
   saveCampaign(c);
-  startBattle({ sc: { id: 'campaign', name: cfg.name, map: cfg.map, trapped: cfg.trapped }, units, onEnd: b => cfg.onDone(settle(c, b, pairs), b) });
+  startBattle({ sc: { id: 'campaign', name: cfg.name, map: cfg.map, trapped: cfg.trapped }, surprise: cfg.surprise || null, units, onEnd: b => cfg.onDone(settle(c, b, pairs), b) });
   return true;
 }
 // write the battle's results back into the company

@@ -27,6 +27,8 @@ npm run e2e        # browser tests of dist/index.html: skirmish + campaign (need
 | `src/ui/builder.js` | Character builder (and training mode for campaign heroes), JSON import/export |
 | `src/ui/campaign.js` | Campaigns: the company, the town, fighting with a persistent party |
 | `src/rules/dungeons.js` | Dungeon format (JSON-friendly room graphs), generated battle maps, wandering foes, alarms; the two starter dungeons |
+| `src/rules/checks.js` | Skill checks outside battle: attribute + skill + trait, untrained dice, observation, trap damage through the soak rules |
+| `src/rules/challenges.js` | The computer GM's rulings in dungeons: traps, locks, searching, secret doors, stealth, scouting, parley |
 | `src/ui/dungeon.js` | Expedition screen: fogged room map, fights, search, rest, field medicine, retreat |
 | `tests/` | `node --test` suites; `helpers.js` builds headless battles |
 | `tools/` | Batch simulators (`npm run sim`, `npm run dsim`) and browser tests (`npm run e2e`) |
@@ -40,6 +42,15 @@ All randomness goes through one seeded generator. Each battle logs its seed; ent
 1. **Foundations** — this repo, modules, build, tests, seeded dice. ✔
 2. **Campaign state** — persistent party, rest and recovery (p14), medicine, town, XP advancement. ✔
 3. **Dungeons** — room graph, battle map per fight, carry-over of wounds and resources, wandering foes, alarms. ✔
-4. **Challenges & the computer GM** — traps, locks, searches; stealth and parley; GM narration.
+4. **Challenges & the computer GM** — traps, locks, searches, secret doors; stealth, scouting and parley; narrated rulings with the dice shown. ✔
 5. **Rewards & pacing** — loot tables, XP awards, difficulty scaling.
 6. **Generators** — dungeons from the Obscure Tales adventure generator; art; optional desktop packaging.
+
+## Challenge rules in brief
+
+- **Traps** roll 3d6 + their hide value against the leader's observation (10 + intellect + cautious + perception, −1 for a helm). Moving carefully lets the best perceiver search actively instead (intellect + perception vs the trap's spot target) but takes twice as long. Trap damage goes through the normal soak and damage-effect rules; the computer allocates the effects.
+- **Locks** (Skulduggery, p50): agility + skulduggery vs the lock's target, with forced re-rolls for a skilled maker. A second failure, or a fumble, jams it. Forcing is might + athletics (2 stamina for an advantage die) and is noisy: neighbouring foes become watchful and a wandering-monster check is made.
+- **Searching**: intellect + the better of perception or investigate, against each hidden thing in the room.
+- **Stealth** (p34): every hero rolls agility + stealth against the best observation among the foes (+3 if they're watchful). Creep past, ambush (the foes are surprised) or send a scout ahead. A fumble means they saw you and you didn't know: they ambush you.
+- **Parley** (pp35–40): persuasion with a chosen personality trait (one they like adds an advantage die, one they dislike a disadvantage die and a penalty), deception (with the deceitful trait), or intimidation (vs 10 + presence + bold, +2 per earlier attempt). An empathy check reads what approach will work; a fumble gives totally the wrong idea. Failed attempts add disadvantage dice and patience runs out. Talking your way past earns the same XP as winning the fight.
+- Not modelled yet: encumbrance, nudges and re-rolls from abilities, terrain specialists, tools.
