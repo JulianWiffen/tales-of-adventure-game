@@ -96,7 +96,7 @@ export function derived(c) {
 export function problems(c) {
   const P = []; const cs = costs(c); const d = derived(c);
   if (cs.total > c.budget) P.push(`${cs.total - c.budget} XP over budget`);
-  if (silver(c) > 100) P.push(`${silver(c) - 100} silver over the 100 you start with`);
+  if (!BT && silver(c) > 100) P.push(`${silver(c) - 100} silver over the 100 you start with`);
   for (const [k, , , , , , , ] of B_UPS) { const l = c.up[k] || 0; if (!l) continue; const u = B_UPS.find(x => x[0] === k); const why = u[4](c, l); if (why) P.push(`${u[1].split(' —')[0]}: ${why}`); }
   c.spells.forEach(s => { if (!(c.sk[SPELLS[s].art] || 0) && !c.wild[s]) P.push(`${SPELLS[s].name} needs ${ART_NAMES[SPELLS[s].art]} 1`); });
   c.pkg.forEach(a => { if (!(c.sk[a] || 0)) P.push(`The ${ART_NAMES[a]} package needs ${ART_NAMES[a]} 1`); });
@@ -141,13 +141,41 @@ export function guessRole(c) {
 
 // ---------- builder UI ----------
 export let BC = null; // character being edited
-export function openBuilder(id) {
+// BT: training context when the builder is used to advance a campaign hero (purchases can only go up; no shopping)
+export let BT = null;
+export function openBuilder(id, opts = {}) {
   const ex = id && customChars().find(x => x.id === id);
-  BC = ex ? JSON.parse(JSON.stringify(ex)) : blankChar();
+  BC = opts.build ? JSON.parse(JSON.stringify(opts.build)) : ex ? JSON.parse(JSON.stringify(ex)) : blankChar();
+  BT = opts.training || null;
   S.view = 'builder'; renderBuilder();
 }
+function lockVal(id) {
+  if (!BT) return -Infinity; const L = BT.locked; const [kind, k] = id.split(':');
+  if (kind === 'a') return L.a[k] || 0; if (kind === 's') return L.sk[k] || 0; if (kind === 'u') return L.up[k] || 0;
+  return -Infinity;
+}
 export function stepper(id, v, { min = 0, max = 5, cost = '', label = '' } = {}) {
+  min = Math.max(min, lockVal(id));
   return `<span class="stp" role="group" aria-label="${esc(label)}"><button class="x" data-st="${id}" data-d="-1" ${v <= min ? 'disabled' : ''} aria-label="Lower">−</button><b>${v}</b><button class="x" data-st="${id}" data-d="1" ${v >= max ? 'disabled' : ''} aria-label="Raise">+</button></span>${cost !== '' ? `<span class="cst">${cost}</span>` : ''}`;
+}
+// turn a roster entry (e.g. a pregen) into a build the builder can edit and advance
+export function fromDef(def) {
+  const c = blankChar(); c.id = def.set === 'custom' ? def.id : 'p-' + def.id + '-' + Date.now().toString(36);
+  c.name = def.name; c.concept = def.blurb || ''; c.ai = def.ai || 'balanced';
+  [c.a.might, c.a.agility, c.a.intellect, c.a.presence] = def.a;
+  c.sk = Object.assign({}, def.sk); c.tr = Object.assign({}, def.t || {});
+  const ab = def.ab || {};
+  for (const [k] of B_UPS) if (ab[k] && typeof ab[k] === 'number') c.up[k] = ab[k];
+  if (ab.noWeapons) c.up.powerOfPeace = 1;
+  if (ab.deadly) { const [k, v] = Object.entries(ab.deadly)[0]; c.up.deadly = v; c.deadlyType = WEAPON_GROUPS[k] ? k : (Object.keys(WEAPON_GROUPS).find(g => WEAPON_GROUPS[g].includes(k)) || 'swords'); }
+  const spells = def.spells || [];
+  const arts = [...new Set(spells.map(s => SPELLS[s] && SPELLS[s].art).filter(Boolean))];
+  for (const a of arts) { if (a === 'shielding') { c.spells.push(...spells.filter(s => SPELLS[s].art === a)); continue; } const all = artSpells(a); if (all.every(s => spells.includes(s)) || spells.filter(s => SPELLS[s].art === a).length >= 3) { c.pkg.push(a); if (!c.sk[a]) c.sk[a] = 1; } else c.spells.push(...spells.filter(s => SPELLS[s].art === a)); }
+  const armKey = Object.entries(B_ARMOUR).find(([k, v]) => v[0] === def.arm);
+  c.gear = { weapons: [], armour: armKey ? armKey[0] : 'light', helm: !!def.helm, shield: def.sh && B_SHIELD[def.sh] ? def.sh : (def.sh === 'round' ? 'heater' : 'none'), javelins: 0, quiver: false, heal: (def.potions || {}).heal || 0, stamina: (def.potions || {}).stamina || 0 };
+  (def.w || []).forEach((w, i) => { const [key, ov] = Array.isArray(w) ? w : [w, {}]; if (key === 'javelin') { c.gear.javelins = ov.ammo || 3; return; } if (B_GEAR[key] === undefined) return; c.gear.weapons.push({ key, grip: ov.grip === '2h' ? '2h' : '1h', offhand: !!ov.offhand, primary: !c.gear.weapons.some(x => x.primary) && !ov.offhand }); if (WEAPONS[key].bow || key === 'crossbow') c.gear.quiver = true; });
+  c.budget = Math.max(100, costs(c).total);
+  return c;
 }
 export function renderBuilder() {
   const c = BC; const cs = costs(c); const d = derived(c); const ag = silver(c);
@@ -161,15 +189,15 @@ export function renderBuilder() {
      <label class="small"><input type="radio" name="prim" data-prim="${i}" ${w.primary ? 'checked' : ''}> in hand</label><button class="x" data-wrm="${i}" aria-label="Remove">✕</button></span></div>`; }).join('');
   const left = c.budget - cs.total, sLeft = 100 - ag;
   const secXP = n => `<span class="secxp">${n} XP</span>`;
-  $('#app').innerHTML = `<div class="toolbar"><button id="bBack">← Back to the muster</button><span class="sc" style="font-size:22px">Character builder</span></div>
+  $('#app').innerHTML = `<div class="toolbar"><button id="bBack">${BT ? "← Back to town" : "← Back to the muster"}</button><span class="sc" style="font-size:22px">${BT ? "Training — " + esc(c.name) : "Character builder"}</span>${BT ? `<span class="small muted">Purchases already made are locked. Spend the XP your adventures have earned.</span>` : ""}</div>
   <div class="xpstrip ${left < 0 ? 'over' : ''}" role="status" aria-live="polite">
    <div><span class="lbl">XP spent</span><span class="big">${cs.total}</span><span class="muted"> of ${c.budget}</span></div>
    <div><span class="lbl">${left < 0 ? 'Over budget' : 'XP left'}</span><span class="big ${left < 0 ? 'foe' : 'ally'}">${Math.abs(left)}</span></div>
    <div class="parts small muted">Attributes ${cs.attrs} · Skills ${cs.skills} · Upgrades ${cs.ups} · Magic ${cs.magic}</div>
-   <div><span class="lbl">Silver</span><span class="big ${sLeft < 0 ? 'foe' : ''}">${ag}</span><span class="muted"> of 100${sLeft >= 0 ? ` · ${sLeft} left` : ` · ${-sLeft} over`}</span></div>
+   ${BT ? "" : `<div><span class="lbl">Silver</span><span class="big ${sLeft < 0 ? 'foe' : ''}">${ag}</span><span class="muted"> of 100${sLeft >= 0 ? ` · ${sLeft} left` : ` · ${-sLeft} over`}</span></div>`}
   </div>
   <div class="builder"><div class="bmain">
-   <section class="panel"><h2>Concept</h2><div class="opts"><label>Name<input id="bName" value="${esc(c.name)}" placeholder="e.g. Isabelle the Daring" maxlength="40"></label><label>Starting XP<input id="bBudget" type="number" min="0" step="5" value="${c.budget}"></label></div>
+   <section class="panel"><h2>Concept</h2><div class="opts"><label>Name<input id="bName" value="${esc(c.name)}" placeholder="e.g. Isabelle the Daring" maxlength="40"></label><label>${BT ? "Total XP earned" : "Starting XP"}<input id="bBudget" type="number" min="0" step="5" value="${c.budget}" ${BT ? "disabled" : ""}></label></div>
     <label class="small muted" style="display:block;margin-top:8px">Concept — a motivation, something for a fight, something outside one, a source of information<textarea id="bConcept" rows="2" maxlength="300">${esc(c.concept)}</textarea></label></section>
    <section class="panel"><h2>Attributes ${secXP(cs.attrs)}</h2><p class="small muted">10 XP × the level bought (Might 2 costs 10 + 20). Starting at −1 refunds 5 XP, at −2 refunds 15.</p>
     ${B_ATTRS.map(([k, n, why]) => `<div class="brow"><span><b>${n}</b> <span class="muted small">${why}</span></span>${stepper('a:' + k, c.a[k], { min: -2, max: 5, cost: attrCost(c.a[k]) < 0 ? 'refund ' + (-attrCost(c.a[k])) : attrCost(c.a[k]) + ' XP', label: n })}</div>`).join('')}</section>
@@ -183,7 +211,7 @@ export function renderBuilder() {
     ${arts.map(([art, n, , , sim]) => { const sp = artSpells(art); const has = c.sk[art] || 0; if (!sp.length) return `<div class="brow blocked"><span>${n} <span class="muted small">— spells not in the simulator yet</span></span></div>`;
       return `<div class="artbox ${has ? '' : 'blocked'}"><div class="brow"><span><b>${n}</b> ${has ? `rank ${has}` : '<span class="muted small">— no ranks yet</span>'}</span><label class="small"><input type="checkbox" data-pkg="${art}" ${c.pkg.includes(art) ? 'checked' : ''} ${has ? '' : 'disabled'}> basic package (10 XP)</label></div>
       <div class="spells">${sp.map(s => { const inPkg = c.pkg.includes(art); const own = inPkg || c.spells.includes(s); return `<label class="small sp ${own ? 'own' : ''}" title="${esc(SPELLS[s].desc)}"><input type="checkbox" data-spell="${s}" ${own ? 'checked' : ''} ${inPkg || !has ? 'disabled' : ''}> ${esc(SPELLS[s].name)} <span class="muted">${SPELLS[s].cost} mana</span>${!has ? ` <button class="x small" data-wild="${s}">${c.wild[s] ? 'wild talent ✓' : 'wild talent'}</button>` : ''}</label>`; }).join('')}</div></div>`; }).join('')}</section>
-   <section class="panel"><h2>Equipment <span class="secxp">${ag} silver</span></h2><p class="small muted">100 silver to start. One weapon is in hand when the fight begins; switching costs an action.</p>
+   ${BT ? `<section class="panel"><h2>Equipment</h2><p class="small muted">Kit is bought and repaired in town between adventures.</p></section>` : `   <section class="panel"><h2>Equipment <span class="secxp">${ag} silver</span></h2><p class="small muted">100 silver to start. One weapon is in hand when the fight begins; switching costs an action.</p>
     <div class="row"><select id="bWeap">${Object.entries(B_GEAR).filter(([k]) => k !== 'javelin').map(([k, s]) => `<option value="${k}">${esc(WEAPONS[k].name)} — ${s}s</option>`).join('')}</select><button id="bAddW">Add weapon</button></div>
     <div style="margin:8px 0">${wRows || '<p class="muted small">No weapons yet.</p>'}</div>
     <div class="opts"><label>Armour<select id="bArm">${Object.entries(B_ARMOUR).map(([k, [v, m, s, n]]) => `<option value="${k}" ${c.gear.armour === k ? 'selected' : ''}>${n} — soak +${v}, might ${m}, ${s}s</option>`).join('')}</select></label>
@@ -193,6 +221,7 @@ export function renderBuilder() {
     <div class="brow"><span>Javelins <span class="muted small">1s each</span></span>${stepper('g:javelins', c.gear.javelins, { max: 6, label: 'Javelins' })}</div>
     <div class="brow"><span>Hesfanor (heals 6 hp) <span class="muted small">20s</span></span>${stepper('g:heal', c.gear.heal, { max: 4, label: 'Healing potions' })}</div>
     <div class="brow"><span>Ospesmorine (restores 4 stamina) <span class="muted small">20s</span></span>${stepper('g:stamina', c.gear.stamina, { max: 4, label: 'Stamina potions' })}</div></section>
+`}
    <section class="panel"><h2>In battle</h2><label class="small muted">When the computer plays them<select id="bAi">${Object.entries(AI_ROLES).map(([k, v]) => `<option value="${k}" ${c.ai === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label> <button id="bGuess" class="x">Suggest from the build</button></section>
   </div>
   <aside class="bside"><div class="panel sheet"><div class="row"><span class="seal">${esc(def.glyph)}</span><div><div class="sc" style="font-size:22px;color:var(--ink)">${esc(c.name || 'Unnamed hero')}</div><div class="small muted">${esc(c.concept || '')}</div></div></div>
@@ -213,18 +242,20 @@ export function renderBuilder() {
     <div class="small">${probe.weapons.map((w, i) => `${i === probe.ready ? '<b>' : ''}${esc(w.name)} +${probe.agi + (w.natural ? probe.skill('brawl') : probe.skill(w.skill)) + (w.hitBonus || 0)} / ${w.base + (w.mm === 0 ? 0 : probe.might * (w.mm || 1)) + ((w.grip === '2h' || (w.twoH && !w.range)) ? (probe.ab.powerfulBlows || 0) : 0) + (w.bow ? (probe.ab.powerfulDraw || 0) : 0)}${w.grip === '2h' ? ' (two hands)' : ''}${w.offhand ? ' (off-hand)' : ''}${i === probe.ready ? '</b>' : ''}`).join(' · ') || '<span class="muted">Unarmed</span>'}${def.ab.encumbered ? `<br><span class="foe">Armour too heavy for their might: −${def.ab.encumbered} die on attacks.</span>` : ''}</div>
     ${def.spells.length ? `<div class="small" style="margin-top:6px">Spells: ${def.spells.map(s => esc(SPELLS[s].name)).join(', ')}</div>` : ''}
     ${P.length ? `<div class="warnbox">${P.map(p => `<div>• ${esc(p)}</div>`).join('')}</div>` : '<div class="okbox">Ready for adventure.</div>'}
-    <div class="choices" style="margin-top:10px"><button class="primary" id="bSave">Save character</button><button id="bFight">Save and take them into battle</button>${customChars().some(x => x.id === c.id) ? '<button id="bDel">Delete this character</button>' : ''}<button id="bExport">Export as JSON</button><button id="bImport">Import JSON</button></div>
+    ${BT ? `<div class="choices" style="margin-top:10px"><button class="primary" id="bTrainDone" ${cs.total > c.budget ? 'disabled' : ''}>Finish training</button><button id="bTrainCancel">Cancel — keep them as they were</button></div>` : `<div class="choices" style="margin-top:10px"><button class="primary" id="bSave">Save character</button><button id="bFight">Save and take them into battle</button>${customChars().some(x => x.id === c.id) ? '<button id="bDel">Delete this character</button>' : ''}<button id="bExport">Export as JSON</button><button id="bImport">Import JSON</button></div>`}
   </div></aside></div>`;
   bindBuilder();
 }
 export function bindBuilder() {
   const c = BC; const re = () => renderBuilder();
-  $('#bBack').onclick = () => { S.view = 'setup'; renderSetup(); };
+  $('#bBack').onclick = () => { if (BT) { const t = BT; BT = null; return t.onCancel(); } S.view = 'setup'; renderSetup(); };
+  if (BT) { const t = BT; $('#bTrainDone').onclick = () => { if (costs(c).total > c.budget) return toast('That’s more XP than they have.'); BT = null; t.onSave(JSON.parse(JSON.stringify(c))); }; $('#bTrainCancel').onclick = () => { BT = null; t.onCancel(); }; }
   $('#bName').onchange = e => { c.name = e.target.value; re(); };
   $('#bConcept').onchange = e => { c.concept = e.target.value; re(); };
   $('#bBudget').onchange = e => { c.budget = Math.max(0, +e.target.value || 0); re(); };
   document.querySelectorAll('[data-st]').forEach(el => el.onclick = () => {
     const [kind, k] = el.dataset.st.split(':'); const dlt = +el.dataset.d;
+    if (dlt < 0 && BT) { const cur = kind === 'a' ? c.a[k] : kind === 's' ? (c.sk[k] || 0) : kind === 'u' ? (c.up[k] || 0) : null; if (cur !== null && cur <= lockVal(el.dataset.st)) return; }
     if (kind === 'a') c.a[k] = clamp((c.a[k] || 0) + dlt, -2, 5);
     if (kind === 's') { c.sk[k] = clamp((c.sk[k] || 0) + dlt, 0, 5); if (!c.sk[k]) { delete c.sk[k]; c.pkg = c.pkg.filter(a => a !== k); c.spells = c.spells.filter(s => SPELLS[s].art !== k); } }
     if (kind === 'u') { const u = B_UPS.find(x => x[0] === k); c.up[k] = clamp((c.up[k] || 0) + dlt, 0, u[3]); if (!c.up[k]) delete c.up[k]; }
@@ -232,27 +263,27 @@ export function bindBuilder() {
     re();
   });
   document.querySelectorAll('[data-tr]').forEach(el => el.oninput = el.onchange = () => { const k = el.dataset.tr, sign = +el.dataset.sign; const v = +el.value * sign; if (v) c.tr[k] = v; else delete c.tr[k]; re(); });
-  document.querySelectorAll('[data-pkg]').forEach(el => el.onchange = () => { const a = el.dataset.pkg; c.pkg = el.checked ? [...new Set([...c.pkg, a])] : c.pkg.filter(x => x !== a); re(); });
-  document.querySelectorAll('[data-spell]').forEach(el => el.onchange = () => { const s = el.dataset.spell; c.spells = el.checked ? [...new Set([...c.spells, s])] : c.spells.filter(x => x !== s); re(); });
-  document.querySelectorAll('[data-wild]').forEach(el => el.onclick = e => { e.preventDefault(); const s = el.dataset.wild; if (c.wild[s]) delete c.wild[s]; else c.wild[s] = 1; re(); });
+  document.querySelectorAll('[data-pkg]').forEach(el => el.onchange = () => { const a = el.dataset.pkg; if (BT && !el.checked && BT.locked.pkg.includes(a)) { el.checked = true; return toast('Already learned.'); } c.pkg = el.checked ? [...new Set([...c.pkg, a])] : c.pkg.filter(x => x !== a); re(); });
+  document.querySelectorAll('[data-spell]').forEach(el => el.onchange = () => { const s = el.dataset.spell; if (BT && !el.checked && BT.locked.spells.includes(s)) { el.checked = true; return toast('Already learned.'); } c.spells = el.checked ? [...new Set([...c.spells, s])] : c.spells.filter(x => x !== s); re(); });
+  document.querySelectorAll('[data-wild]').forEach(el => el.onclick = e => { e.preventDefault(); const s = el.dataset.wild; if (BT && BT.locked.wild[s] && c.wild[s]) return toast('Already learned.'); if (c.wild[s]) delete c.wild[s]; else c.wild[s] = 1; re(); });
   const dl = document.querySelector('[data-deadly]'); if (dl) dl.onchange = e => { c.deadlyType = e.target.value; re(); };
-  $('#bAddW').onclick = () => { const k = $('#bWeap').value; const W = WEAPONS[k]; c.gear.weapons.push({ key: k, grip: W.hh && !c.gear.weapons.length && c.gear.shield === 'none' && (c.sk.h2 || 0) > (c.sk.h1 || 0) ? '2h' : '1h', offhand: false, primary: !c.gear.weapons.some(w => w.primary) }); if (W.bow || k === 'crossbow') c.gear.quiver = true; re(); };
+  if ($('#bAddW')) $('#bAddW').onclick = () => { const k = $('#bWeap').value; const W = WEAPONS[k]; c.gear.weapons.push({ key: k, grip: W.hh && !c.gear.weapons.length && c.gear.shield === 'none' && (c.sk.h2 || 0) > (c.sk.h1 || 0) ? '2h' : '1h', offhand: false, primary: !c.gear.weapons.some(w => w.primary) }); if (W.bow || k === 'crossbow') c.gear.quiver = true; re(); };
   document.querySelectorAll('[data-wrm]').forEach(el => el.onclick = () => { const w = c.gear.weapons.splice(+el.dataset.wrm, 1)[0]; if (w.primary && c.gear.weapons[0]) c.gear.weapons[0].primary = true; re(); });
   document.querySelectorAll('[data-grip]').forEach(el => el.onchange = () => { c.gear.weapons[+el.dataset.grip].grip = el.checked ? '2h' : '1h'; re(); });
   document.querySelectorAll('[data-off]').forEach(el => el.onchange = () => { const w = c.gear.weapons[+el.dataset.off]; w.offhand = el.checked; if (w.offhand && w.primary) { w.primary = false; const o = c.gear.weapons.find(x => !x.offhand); if (o) o.primary = true; } re(); });
   document.querySelectorAll('[data-prim]').forEach(el => el.onchange = () => { c.gear.weapons.forEach((w, i) => { w.primary = i === +el.dataset.prim; if (w.primary) w.offhand = false; }); re(); });
-  $('#bArm').onchange = e => { c.gear.armour = e.target.value; re(); };
-  $('#bSh').onchange = e => { c.gear.shield = e.target.value; re(); };
-  $('#bHelm').onchange = e => { c.gear.helm = e.target.checked; re(); };
-  $('#bQuiv').onchange = e => { c.gear.quiver = e.target.checked; re(); };
+  if ($('#bArm')) $('#bArm').onchange = e => { c.gear.armour = e.target.value; re(); };
+  if ($('#bSh')) $('#bSh').onchange = e => { c.gear.shield = e.target.value; re(); };
+  if ($('#bHelm')) $('#bHelm').onchange = e => { c.gear.helm = e.target.checked; re(); };
+  if ($('#bQuiv')) $('#bQuiv').onchange = e => { c.gear.quiver = e.target.checked; re(); };
   $('#bAi').onchange = e => { c.ai = e.target.value; re(); };
   $('#bGuess').onclick = () => { c.ai = guessRole(c); re(); };
   const save = () => { if (!c.name.trim()) c.name = 'Unnamed hero'; if (c.ai === 'balanced') c.ai = guessRole(c); saveCustom(JSON.parse(JSON.stringify(c))); };
-  $('#bSave').onclick = () => { save(); re(); toast('Saved — they’ll appear under “Your characters” when you gather the heroes.'); };
-  $('#bFight').onclick = () => { save(); if (!S.party.includes(c.id)) { const sc = scenario(); const max = sc.maxParty || 6; if (S.party.length >= max) S.party = S.party.slice(0, max - 1); S.party.push(c.id); store.set('party', S.party); } S.foes = null; S.view = 'setup'; renderSetup(); };
+  if ($('#bSave')) $('#bSave').onclick = () => { save(); re(); toast('Saved — they’ll appear under “Your characters” when you gather the heroes.'); };
+  if ($('#bFight')) $('#bFight').onclick = () => { save(); if (!S.party.includes(c.id)) { const sc = scenario(); const max = sc.maxParty || 6; if (S.party.length >= max) S.party = S.party.slice(0, max - 1); S.party.push(c.id); store.set('party', S.party); } S.foes = null; S.view = 'setup'; renderSetup(); };
   const del = $('#bDel'); if (del) del.onclick = () => { if (del.dataset.sure) { deleteCustom(c.id); S.view = 'setup'; renderSetup(); } else { del.dataset.sure = 1; del.textContent = 'Click again to delete'; } };
-  $('#bExport').onclick = () => openExport([JSON.parse(JSON.stringify(c))], 'Export ' + (c.name || 'character'));
-  $('#bImport').onclick = () => openImport(list => { BC = JSON.parse(JSON.stringify(list[0])); renderBuilder(); });
+  if ($('#bExport')) $('#bExport').onclick = () => openExport([JSON.parse(JSON.stringify(c))], 'Export ' + (c.name || 'character'));
+  if ($('#bImport')) $('#bImport').onclick = () => openImport(list => { BC = JSON.parse(JSON.stringify(list[0])); renderBuilder(); });
 }
 export function toast(msg) { let t = document.getElementById('toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); } t.textContent = msg; t.className = 'show'; clearTimeout(t._h); t._h = setTimeout(() => t.className = '', 3200); }
 

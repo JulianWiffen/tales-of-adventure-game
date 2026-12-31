@@ -147,3 +147,10 @@ input[type=text],input:not([type]),input[type=number],textarea{font:inherit;colo
 .xpstrip .parts{flex-basis:100%;order:9}
 .secxp{font-family:"EB Garamond",serif;font-size:16px;color:var(--ink2);margin-left:8px;font-weight:400}
 .bside{top:84px}
+
+/* campaign */
+.modes{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.town{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}.town>div{display:flex;flex-direction:column;gap:12px}
+.party{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.hero-card .row .x{min-height:34px}.card.dead{opacity:.6}
+@media(max-width:980px){.town{grid-template-columns:minmax(0,1fr)}}

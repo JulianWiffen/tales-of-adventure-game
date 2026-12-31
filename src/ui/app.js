@@ -1,6 +1,7 @@
 import { EFFECTS, SPELLS, ART_NAMES, SKILL_NAMES, ROSTER, TACTICS, ROSTER_TAC, SCENARIOS, MORALE } from '../rules/data.js';
 import { clamp, pick, outcome, OUT_NAME, Unit, Battle, newSeed } from '../rules/engine.js';
 import { AI } from '../rules/ai.js';
+import { renderCampaigns } from './campaign.js';
 import { customChars, syncRoster, silver, derived, openBuilder, openExport, openImport } from './builder.js';
 
 // ===== Obscure Tales battle simulator — UI =====
@@ -54,6 +55,7 @@ export function renderSetup() {
   const foePick = ROSTER.filter(r => !r.pc);
   const maxP = sc.maxParty || 6;
   $('#app').innerHTML = `
+  <div class="modes"><button class="sel" aria-pressed="true">Skirmishes</button><button id="toCampaign">Campaign</button><span class="small muted">Run one-off battles here, or start a campaign with a lasting company.</span></div>
   <div class="hero"><div><p class="intro">Fight out <b>Obscure Tales</b> battles on an inked map: every roll, parry, pressed attack and soak follows the v1.0.6 rules. Play the heroes yourself or let both sides fight it out, then run a hundred battles to see how an encounter really leans.</p>
   <p class="muted small">Characters, foes and encounters come from the pregenerated heroes and <i>Croak and Dagger</i>. Each foe fights to its stat block’s Tactics line, which sets its flavour.</p></div>${inkTree(11)}</div>
   <section class="step"><h2><span class="n">I.</span>Choose the encounter</h2>
@@ -78,6 +80,7 @@ export function renderSetup() {
   ${rulesNotes()}`;
   document.querySelectorAll('[data-sc]').forEach(el => el.onclick = el.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; S.scenario = el.dataset.sc; store.set('scenario', S.scenario); const sc = scenario(); if (sc.maxParty && S.party.length > sc.maxParty) S.party = S.party.slice(0, sc.maxParty); S.foes = null; renderSetup(); });
   document.querySelectorAll('[data-pc]').forEach(el => el.onclick = el.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; const id = el.dataset.pc; if (S.party.includes(id)) S.party = S.party.filter(x => x !== id); else if (S.party.length < maxP) S.party.push(id); else if (maxP === 1) S.party = [id]; store.set('party', S.party); if (scenario().id !== 'custom') S.foes = null; renderSetup(); });
+  $('#toCampaign').onclick = () => renderCampaigns();
   document.querySelectorAll('[data-edit]').forEach(el => el.onclick = e => { e.stopPropagation(); openBuilder(el.dataset.edit); });
   $('#expAll').onclick = () => openExport(customChars(), 'Export your characters');
   $('#impAll').onclick = () => openImport(() => renderSetup());
@@ -127,9 +130,12 @@ export function makeUnits() {
 }
 export const Human = { decide(b, u, req) { return new Promise(res => openPrompt(b, u, req, res)); } };
 
-export async function startBattle() {
+// opts (campaign): { sc, units, onEnd(battle) } — otherwise a skirmish from the muster screen
+function finishCampaignBattle() { const c = S.campaignCtx; if (!c || c.done) return; c.done = true; c.onEnd(S.battle); }
+export async function startBattle(opts = {}) {
   S.view = 'battle'; S.logs = []; S.herald = []; S.targeting = null; S.prompt = null; S.sel = null;
-  const sc = scenario(); const units = makeUnits();
+  const sc = opts.sc || scenario(); const units = opts.units || makeUnits();
+  S.curSc = sc; S.campaignCtx = opts.onEnd ? { onEnd: opts.onEnd, done: false } : null;
   const ctrl = { A: S.heroCtl === 'human' ? Human : AI, B: S.foeCtl === 'human' ? Human : AI };
   let b = null;
   b = new Battle({ map: sc.map, units, ctrl, opts: { seed: S.seed ?? undefined, trapped: sc.trapped, surprise: S.surprise === 'none' ? null : S.surprise, uiHook: (ev, x) => S.battle === b ? uiHook(ev, x) : null }, logger: l => { if (S.battle === b) { S.logs.push(l); if (l.detail) herald(l.detail); queueRender(); } } });
@@ -137,6 +143,7 @@ export async function startBattle() {
   setTimeout(() => { const t = $('#seedTag'); if (t && b.seed != null) t.textContent = 'Seed ' + b.seed; }, 50);
   const res = await b.run();
   S.prompt = null; S.targeting = null; renderAll();
+  return res;
 }
 export let rq = 0; function queueRender() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; renderAll(); }); }
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -167,15 +174,16 @@ export async function uiHook(ev, u) {
 
 // ---------- battle rendering ----------
 export function renderBattleShell() {
-  $('#app').innerHTML = `<div class="toolbar"><button id="back">← Back to the muster</button><button id="again">Fight again</button>
+  const camp = !!S.campaignCtx;
+  $('#app').innerHTML = `<div class="toolbar"><button id="back">${camp ? '← Retreat to town' : '← Back to the muster'}</button>${camp ? '' : '<button id="again">Fight again</button>'}
    <label class="small muted">Computer speed <select id="speed">${[[900, 'Slow'], [350, 'Steady'], [80, 'Brisk'], [0, 'Instant']].map(([v, n]) => `<option value="${v}" ${S.speed == v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
    <button id="pause">${S.paused ? 'Resume' : 'Pause'}</button>
    <label class="small muted"><input type="checkbox" id="autoskip" ${S.autoSkip ? 'checked' : ''}> Skip prompts where nothing can change</label>
-   <span class="small muted" id="seedTag"></span><span class="sc" style="margin-left:auto;font-size:20px">${esc(scenario().name)}</span></div>
+   <span class="small muted" id="seedTag"></span><span class="sc" style="margin-left:auto;font-size:20px">${esc((S.curSc || scenario()).name)}</span></div>
   <div class="battle"><div><div class="order" id="order"></div><div class="mapbox"><svg id="map"></svg><div class="tip" id="tip"></div></div><div id="herald" aria-live="polite"></div><div id="legend" class="small muted" style="margin-top:6px"></div></div>
   <div class="side"><div id="result"></div><div class="panel" id="unitPanel"></div><div id="promptBox"></div><div class="panel"><h3>The chronicle</h3><div class="log" id="log" aria-live="polite"></div></div></div></div>`;
-  $('#back').onclick = () => { abortBattle(); S.view = 'setup'; renderSetup(); };
-  $('#again').onclick = () => { abortBattle(); startBattle(); };
+  $('#back').onclick = () => { if (S.campaignCtx) { const b = S.battle; if (!b.over) b.retreated = true; abortBattle(); return finishCampaignBattle(); } abortBattle(); S.view = 'setup'; renderSetup(); };
+  if ($('#again')) $('#again').onclick = () => { abortBattle(); startBattle(); };
   $('#speed').onchange = e => { S.speed = +e.target.value; store.set('speed', S.speed); };
   $('#pause').onclick = e => { S.paused = !S.paused; e.target.textContent = S.paused ? 'Resume' : 'Pause'; };
   $('#autoskip').onchange = e => { S.autoSkip = e.target.checked; store.set('autoSkip', S.autoSkip); };
@@ -243,7 +251,8 @@ export function renderAll() {
   if (b.over) {
     const win = b.over.winner === 'A';
     const sum = b.units.map(u => `${u.name}: ${u.out ? { ko: 'knocked out', unconscious: 'unconscious', dead: 'slain', fled: 'fled' }[u.out] : u.morState === 'fleeing' ? 'fleeing' : `${u.hp}/${u.hpMax} hp`}`).join(' · ');
-    $('#result').innerHTML = `<div class="banner ${win ? '' : 'lose'}"><div class="big">${b.over.winner ? (win ? 'The heroes prevail' : 'The heroes are defeated') : esc(b.over.reason)}</div><div class="small">${esc(sum)}</div></div>`;
+    $('#result').innerHTML = `<div class="banner ${win ? '' : 'lose'}"><div class="big">${b.over.winner ? (win ? 'The heroes prevail' : 'The heroes are defeated') : esc(b.over.reason)}</div><div class="small">${esc(sum)}</div>${S.campaignCtx ? '<button class="primary" id="toTown" style="margin-top:10px">Count the cost and return to town</button>' : ''}</div>`;
+    if ($('#toTown')) $('#toTown').onclick = () => finishCampaignBattle();
   } else $('#result').innerHTML = '';
   renderPrompt();
 }
