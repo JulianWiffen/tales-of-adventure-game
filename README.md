@@ -1,0 +1,41 @@
+# Obscure Tales — the game
+
+Battles, a character builder and (in progress) solo dungeon crawls for **Obscure Tales**, Julian Wiffen's heroic-fantasy tabletop RPG. The computer plays GM: foes follow the Tactics lines from their stat blocks, and every roll follows the Obscure Tales v1.0.6 rules.
+
+## Running it
+
+```sh
+npm install
+npm run dev        # local dev server with hot reload
+npm run build      # dist/index.html — one self-contained file
+npm test           # rules, builder and simulation tests
+npm run sim        # batch-simulate encounters: npm run sim -- raid,i-goblins 100
+python3 tools/e2e.py   # browser smoke test of dist/index.html (needs Playwright)
+```
+
+`dist/index.html` works as the Claude artifact, as an itch.io HTML5 upload, or opened straight from disk.
+
+## Layout
+
+| Path | What's there |
+|---|---|
+| `src/rules/data.js` | Weapons, armour, damage effects, benefits/drawbacks, spells, roster, tactics, encounters |
+| `src/rules/engine.js` | Dice (seeded), units, the battle: actions, attacks, defences, soak, magic, morale |
+| `src/rules/ai.js` | The computer GM's choices, driven by each creature's tactics |
+| `src/ui/app.js` | Muster screen, battle screen, prompts, batch simulation |
+| `src/ui/builder.js` | Character builder, JSON import/export |
+| `tests/` | `node --test` suites; `helpers.js` builds headless battles |
+| `tools/` | Batch simulator and browser smoke test |
+
+## Replays
+
+All randomness goes through one seeded generator. Each battle logs its seed; entering it under *Replay a battle* (with the same setup and choices) replays it exactly. Batch runs use consecutive seeds.
+
+## Roadmap
+
+1. **Foundations** — this repo, modules, build, tests, seeded dice. ✔
+2. **Campaign state** — persistent party, rest and recovery (p14), medicine, town, XP advancement.
+3. **Dungeons** — room graph, battle map per fight, carry-over of wounds and resources, loot.
+4. **Challenges & the computer GM** — traps, locks, searches; time track, wandering monsters, alarms; stealth and parley.
+5. **Rewards & pacing** — loot tables, XP awards, difficulty scaling.
+6. **Generators** — dungeons from the Obscure Tales adventure generator; art; optional desktop packaging.
