@@ -2,6 +2,11 @@
 
 Battles, a character builder and (in progress) solo dungeon crawls for **Obscure Tales**, Julian Wiffen's heroic-fantasy tabletop RPG. The computer plays GM: foes follow the Tactics lines from their stat blocks, and every roll follows the Obscure Tales v1.0.6 rules.
 
+
+## Just want to play?
+
+Open **`play/obscure-tales.html`** in a browser — it's the whole game in one file, no installation needed. (The `index.html` at the top of the project is only the starting point for the build tools and shows just a title if opened directly.)
+
 ## Running it
 
 ```sh
