@@ -26,8 +26,10 @@ npm run e2e        # browser tests of dist/index.html: skirmish + campaign (need
 | `src/rules/campaign.js` | Campaign rules: carrying state between fights, rest and recovery, medicine, XP awards |
 | `src/ui/builder.js` | Character builder (and training mode for campaign heroes), JSON import/export |
 | `src/ui/campaign.js` | Campaigns: the company, the town, fighting with a persistent party |
+| `src/rules/dungeons.js` | Dungeon format (JSON-friendly room graphs), generated battle maps, wandering foes, alarms; the two starter dungeons |
+| `src/ui/dungeon.js` | Expedition screen: fogged room map, fights, search, rest, field medicine, retreat |
 | `tests/` | `node --test` suites; `helpers.js` builds headless battles |
-| `tools/` | Batch simulator and browser smoke test |
+| `tools/` | Batch simulators (`npm run sim`, `npm run dsim`) and browser tests (`npm run e2e`) |
 
 ## Replays
 
@@ -37,7 +39,7 @@ All randomness goes through one seeded generator. Each battle logs its seed; ent
 
 1. **Foundations** — this repo, modules, build, tests, seeded dice. ✔
 2. **Campaign state** — persistent party, rest and recovery (p14), medicine, town, XP advancement. ✔
-3. **Dungeons** — room graph, battle map per fight, carry-over of wounds and resources, loot.
-4. **Challenges & the computer GM** — traps, locks, searches; time track, wandering monsters, alarms; stealth and parley.
+3. **Dungeons** — room graph, battle map per fight, carry-over of wounds and resources, wandering foes, alarms. ✔
+4. **Challenges & the computer GM** — traps, locks, searches; stealth and parley; GM narration.
 5. **Rewards & pacing** — loot tables, XP awards, difficulty scaling.
 6. **Generators** — dungeons from the Obscure Tales adventure generator; art; optional desktop packaging.

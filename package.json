@@ -11,7 +11,8 @@
     "test": "node --test tests/*.test.js",
     "lint": "eslint src tests tools",
     "sim": "node tools/sim.js",
-    "e2e": "python3 tools/e2e.py && python3 tools/e2e_campaign.py"
+    "e2e": "python3 tools/e2e.py && python3 tools/e2e_campaign.py && python3 tools/e2e_dungeon.py",
+    "dsim": "node tools/dungeon-sim.js"
   },
   "devDependencies": {
     "eslint": "^9.39.5",

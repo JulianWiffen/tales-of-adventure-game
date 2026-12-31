@@ -4,6 +4,7 @@ import { Unit, newSeed } from '../rules/engine.js';
 import * as K from '../rules/campaign.js';
 import { $, esc, S, store, startBattle, renderSetup, bar } from './app.js';
 import { customChars, toDef, fromDef, costs, silver, openBuilder, showModal, toast } from './builder.js';
+import { DUNGEONS, enterDungeon, renderDungeon } from './dungeon.js';
 
 // ---------- storage ----------
 const strip = (k, v) => (k === '_def' ? undefined : v);
@@ -33,7 +34,7 @@ export function renderCampaigns() {
   $('#cBack').onclick = () => { S.view = 'setup'; renderSetup(); };
   $('#cName').onchange = e => N.name = e.target.value;
   document.querySelectorAll('[data-pick]').forEach(el => el.onclick = el.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; const k = el.dataset.pick; N.picks = N.picks.includes(k) ? N.picks.filter(x => x !== k) : N.picks.length < 6 ? [...N.picks, k] : N.picks; renderCampaigns(); });
-  document.querySelectorAll('[data-open]').forEach(el => el.onclick = () => { const c = loadCampaign(el.dataset.open); if (c) renderTown(c); });
+  document.querySelectorAll('[data-open]').forEach(el => el.onclick = () => { const c = loadCampaign(el.dataset.open); if (c) (c.active ? renderDungeon(c) : renderTown(c)); });
   document.querySelectorAll('[data-exp]').forEach(el => el.onclick = () => exportCampaign(campaigns().find(x => x.id === el.dataset.exp)));
   document.querySelectorAll('[data-del]').forEach(el => el.onclick = () => { if (el.dataset.sure) { store.set('campaigns', campaigns().filter(x => x.id !== el.dataset.del)); renderCampaigns(); } else { el.dataset.sure = 1; el.textContent = 'Click again to delete'; } });
   $('#cImp').onclick = importCampaign;
@@ -103,7 +104,9 @@ export function renderTown(c) {
    <section class="panel"><h2>The Hall of the Warmest Hearth</h2><p class="small muted">Rest and recover, see the physician and smith, buy kit and train before setting out again. A night at the inn costs ${K.TOWN.inn} silver a head; resting restores stamina and rolls for hit points and mana (p14). Treated injuries heal after their time.</p>
     <div class="row"><button class="primary" id="tNight">Rest the night (${K.TOWN.inn * A.length}s)</button><button id="tWeek">Rest a week (${7 * K.TOWN.inn * A.length}s)</button><button id="tRecruit" ${A.length >= 6 ? 'disabled' : ''}>Recruit a hero</button></div></section>
    <section class="panel"><h2>The company</h2><div class="party">${c.heroes.map(h => heroCard(c, h)).join('')}</div></section>
-   <section class="panel"><h2>Set out</h2><p class="small muted">Dungeons arrive in M3; for now, take on any encounter with the company as it stands. Wounds and spent resources come home with you.</p>
+   <section class="panel"><h2>Expeditions</h2><p class="small muted">Delve room by room. Wounds, spent stamina and mana come with you from fight to fight; rest, tend wounds and search as you go — but time spent draws wandering foes. Rooms you clear stay cleared if you come back.</p>
+    <div class="grid">${DUNGEONS.map(d => { const x = (c.expeditions || {})[d.id]; const fights = Object.values(d.rooms).filter(r => r.fight).length; return `<div class="card"><div class="t">${esc(d.name)}</div><div class="s"><b>${esc(d.difficulty)}</b> · ${Object.keys(d.rooms).length} areas · ${esc(d.src)}</div><div class="s">${esc(d.text)}</div><div class="s">${x ? (x.complete ? '<b class="ally">Conquered.</b> ' : '') + `${x.cleared.length} of ${fights} fights won` : 'Unexplored'}</div><button class="x" data-dun="${d.id}" style="margin-top:6px" ${A.some(h => h.state.hp > 0) ? '' : 'disabled'}>${x && !x.complete ? 'Return to the expedition' : x ? 'Delve again' : 'Set out'}</button></div>`; }).join('')}</div></section>
+   <section class="panel"><h2>Skirmishes</h2><p class="small muted">Or take on a single encounter with the company as it stands. Wounds and spent resources come home with you.</p>
     <label class="small muted">Heroes played by <select id="tCtl"><option value="human" ${S.heroCtl === 'human' ? 'selected' : ''}>You</option><option value="ai" ${S.heroCtl === 'ai' ? 'selected' : ''}>The computer</option></select></label>
     ${groups.map(([g, n]) => `<h3 style="margin-top:10px">${n}</h3><div class="grid">${SCENARIOS.filter(s => s.group === g && !s.maxParty).map(s => `<div class="card pick" data-go="${s.id}" tabindex="0" role="button"><div class="t">${esc(s.name)}</div><div class="s">${esc(s.text)}</div><div class="s"><b>${K.encounterXP(s, true)} XP</b> each for a victory</div></div>`).join('')}</div>`).join('')}</section>
   </div><aside><div class="panel"><h3>The chronicle</h3><div class="log" style="height:520px">${[...c.log].reverse().map(e => `<div><b>Day ${e.day}.</b> ${esc(e.text)}</div>`).join('')}</div></div></aside></div>`;
@@ -151,6 +154,7 @@ function bindTown(c) {
     } } });
   });
   document.querySelectorAll('[data-buy]').forEach(el => el.onclick = () => market(c, hero(c, el.dataset.buy)));
+  document.querySelectorAll('[data-dun]').forEach(el => el.onclick = () => enterDungeon(c, el.dataset.dun));
   document.querySelectorAll('[data-go]').forEach(el => el.onclick = el.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; setOut(c, SCENARIOS.find(s => s.id === el.dataset.go)); });
 }
 function market(c, h) {
@@ -180,36 +184,50 @@ function recruit(c) {
 }
 
 // ---------- fighting with the company ----------
-function setOut(c, sc) {
+// cfg: { name, map, foes:[{id, arrive, tac, pos}], morale, trapped, onDone(result, battle) }
+export function companyBattle(c, cfg) {
   const fit = alive(c).filter(h => h.state.hp > 0);
-  if (!fit.length) return toast('Nobody is fit to fight — rest and heal first.');
+  if (!fit.length) { toast('Nobody is fit to fight — rest and heal first.'); return false; }
   const units = []; const pairs = [];
   for (const h of fit) {
     const u = K.applyToUnit(h, new Unit(h._def, 'A')); units.push(u); pairs.push([h, u]);
     if (h.companion && h.companion.alive) { const cd = ROSTER.find(r => r.id === h.companion.id); const cu = new Unit(cd, 'A', { morale: 'none', name: `${cd.name} (companion)` }); if (h.companion.hp != null) cu.hp = Math.min(h.companion.hp, cu.hpMax); units.push(cu); h._compUnit = cu; }
   }
-  const count = {}, seen = {}; const foes = sc.enemies(fit.length);
-  foes.forEach(f => count[f.id] = (count[f.id] || 0) + 1);
-  foes.forEach(f => { const d = ROSTER.find(r => r.id === f.id); seen[f.id] = (seen[f.id] || 0) + 1; const u = new Unit(d, 'B', { arrive: f.arrive, morale: sc.morale, name: count[f.id] > 1 ? `${d.name} ${seen[f.id]}` : d.name, tac: f.tac }); if (f.pos) u.placePref = f.pos; units.push(u); });
+  const count = {}, seen = {};
+  cfg.foes.forEach(f => count[f.id] = (count[f.id] || 0) + 1);
+  cfg.foes.forEach(f => { const d = ROSTER.find(r => r.id === f.id); seen[f.id] = (seen[f.id] || 0) + 1; const u = new Unit(d, 'B', { arrive: f.arrive, morale: cfg.morale, name: count[f.id] > 1 ? `${d.name} ${seen[f.id]}` : d.name, tac: f.tac }); if (f.pos) u.placePref = f.pos; units.push(u); });
   units.forEach(u => { if (u.side === 'A') u.morale = 'none'; });
-  K.logEvent(c, `The company sets out: ${sc.name}.`); saveCampaign(c);
-  startBattle({ sc, units, onEnd: b => aftermath(c, sc, b, pairs) });
+  saveCampaign(c);
+  startBattle({ sc: { id: 'campaign', name: cfg.name, map: cfg.map, trapped: cfg.trapped }, units, onEnd: b => cfg.onDone(settle(c, b, pairs), b) });
+  return true;
 }
-function aftermath(c, sc, b, pairs) {
-  const won = b.over && b.over.winner === 'A' && !b.retreated;
+// write the battle's results back into the company
+function settle(c, b, pairs) {
+  const won = !!(b.over && b.over.winner === 'A' && !b.retreated);
   const lines = [];
   for (const [h, u] of pairs) {
     const r = K.captureFromUnit(h, u, { won });
     if (r.dead) lines.push(`${K.heroLabel(h)} is slain.`);
     if (h._compUnit) { h.companion.hp = Math.max(0, h._compUnit.hp); if (h._compUnit.out === 'dead') { h.companion.alive = false; lines.push(`${K.heroLabel(h)}’s ${h._compUnit.def.name.toLowerCase()} is killed.`); } delete h._compUnit; }
   }
-  const beaten = b.units.filter(u => u.side === 'B' && u.placed && (u.out || u.morState === 'fleeing')).length;
-  const xp = b.retreated ? 0 : K.encounterXP(sc, won);
-  const silverWon = won ? K.encounterSilver(beaten) : 0;
-  for (const [h] of pairs) if (h.alive && xp) { h.build.budget += xp; h.xpAwarded += xp; }
-  c.silver += silverWon; c.fights++;
-  K.logEvent(c, `${sc.name}: ${b.retreated ? 'the company retreats' : won ? 'victory' : 'defeat — the survivors drag themselves home'}.${xp ? ` ${xp} XP each.` : ''}${silverWon ? ` ${silverWon} silver taken from the fallen.` : ''} ${lines.join(' ')}`.trim());
-  saveCampaign(c); hydrate(c);
-  if (!alive(c).length) { K.logEvent(c, 'The company is no more.'); saveCampaign(c); }
-  renderTown(c);
+  const foes = b.units.filter(u => u.side === 'B' && u.placed);
+  const beaten = foes.filter(u => u.out || u.morState === 'fleeing').length;
+  const fled = foes.filter(u => !u.out && u.morState === 'fleeing').map(u => u.def.id);
+  const standing = foes.filter(u => !u.out && u.morState !== 'fleeing').map(u => u.def.id);
+  const awaiting = b.units.filter(u => u.side === 'B' && !u.placed).map(u => u.def.id);
+  return { won, retreated: !!b.retreated, beaten, fled, standing: standing.concat(awaiting), rounds: b.round, lines };
 }
+export function awardXP(c, xp) { for (const h of alive(c)) { h.build.budget += xp; h.xpAwarded += xp; } }
+function setOut(c, sc) {
+  const fit = alive(c).filter(h => h.state.hp > 0).length;
+  K.logEvent(c, `The company sets out: ${sc.name}.`);
+  companyBattle(c, { name: sc.name, map: sc.map, foes: sc.enemies(fit), morale: sc.morale, trapped: sc.trapped, onDone: res => {
+    const xp = res.retreated ? 0 : K.encounterXP(sc, res.won);
+    const silverWon = res.won ? K.encounterSilver(res.beaten) : 0;
+    if (xp) awardXP(c, xp); c.silver += silverWon; c.fights++;
+    K.logEvent(c, `${sc.name}: ${res.retreated ? 'the company retreats' : res.won ? 'victory' : 'defeat — the survivors drag themselves home'}.${xp ? ` ${xp} XP each.` : ''}${silverWon ? ` ${silverWon} silver taken from the fallen.` : ''} ${res.lines.join(' ')}`.trim());
+    endOfFight(c); renderTown(c);
+  } });
+}
+export function endOfFight(c) { saveCampaign(c); hydrate(c); if (!alive(c).length) { K.logEvent(c, 'The company is no more.'); saveCampaign(c); } }
+export { saveCampaign, hydrate, alive };

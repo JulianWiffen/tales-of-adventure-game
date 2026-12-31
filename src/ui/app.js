@@ -138,7 +138,7 @@ export async function startBattle(opts = {}) {
   S.curSc = sc; S.campaignCtx = opts.onEnd ? { onEnd: opts.onEnd, done: false } : null;
   const ctrl = { A: S.heroCtl === 'human' ? Human : AI, B: S.foeCtl === 'human' ? Human : AI };
   let b = null;
-  b = new Battle({ map: sc.map, units, ctrl, opts: { seed: S.seed ?? undefined, trapped: sc.trapped, surprise: S.surprise === 'none' ? null : S.surprise, uiHook: (ev, x) => S.battle === b ? uiHook(ev, x) : null }, logger: l => { if (S.battle === b) { S.logs.push(l); if (l.detail) herald(l.detail); queueRender(); } } });
+  b = new Battle({ map: sc.map, units, ctrl, opts: { seed: opts.sc ? undefined : (S.seed ?? undefined), trapped: sc.trapped, surprise: opts.sc ? (opts.surprise || null) : (S.surprise === 'none' ? null : S.surprise), uiHook: (ev, x) => S.battle === b ? uiHook(ev, x) : null }, logger: l => { if (S.battle === b) { S.logs.push(l); if (l.detail) herald(l.detail); queueRender(); } } });
   S.battle = b; renderBattleShell();
   setTimeout(() => { const t = $('#seedTag'); if (t && b.seed != null) t.textContent = 'Seed ' + b.seed; }, 50);
   const res = await b.run();

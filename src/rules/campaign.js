@@ -138,3 +138,18 @@ export function encounterSilver(foesBeaten) { let s = 0; for (let i = 0; i < foe
 
 export function logEvent(c, text) { c.log.push({ day: c.day, text }); if (c.log.length > 300) c.log.splice(0, c.log.length - 300); }
 export { RNG };
+
+// Life Binding outside battle: Treat Lesser Wounds (2 mana) — Int + art vs 8 + 2 × heals today; heals the margin
+export function canHealSpell(h) { return h.alive && (h._def.spells || []).includes('treatLesser') && h.state.mana >= 2 && (h._def.sk.lifebinding || 0) > 0; }
+export function castHeal(caster, h) {
+  const target = 8 + 2 * healCount(h); const r = roll3(0); const tot = r.sum + caster._def.a[2] + (caster._def.sk.lifebinding || 0);
+  caster.state.mana -= 2; h.state.healsToday++;
+  const g = Math.min(Math.max(0, tot - target), h._def.hp - h.state.hp); h.state.hp += g;
+  return { tot, target, gain: g };
+}
+// the company's own healer for bandaging in the field (no surgeon's tools: a disadvantage die)
+export function fieldHealer(heroes) {
+  let best = null;
+  for (const h of heroes) { if (!h.alive || h.state.hp <= 0) continue; const v = h._def.a[2] + (h._def.sk.medicine || 0); if (!best || v > best.v) best = { h, v, int: h._def.a[2], medicine: h._def.sk.medicine || 0, tools: false }; }
+  return best;
+}
