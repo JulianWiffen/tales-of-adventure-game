@@ -27,7 +27,11 @@ async def main():
                 if await t.count():
                     bb = await t.first.bounding_box(); await pg.mouse.click(bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2); continue
                 c = pg.locator('.cell.reach'); n = await c.count()
-                if n: await c.nth(random.randrange(n)).click(force=True); continue
+                if n:
+                    # move towards the nearest foe, like a sensible player
+                    k = await pg.evaluate('''() => { const cells=[...document.querySelectorAll('.cell.reach')]; const foes=[...document.querySelectorAll('.tok .ring')].filter(r=>r.getAttribute('fill').includes('foe')).map(r=>[+r.getAttribute('cx'),+r.getAttribute('cy')]);
+                      let best=0,bd=1e9; cells.forEach((el,i)=>{const x=+el.getAttribute('x')+20,y=+el.getAttribute('y')+20; for(const [fx,fy] of foes){const d=Math.max(Math.abs(fx-x),Math.abs(fy-y)); if(d<bd){bd=d;best=i;}}}); return best; }''')
+                    await c.nth(k).click(force=True); continue
                 await pg.click('#cancelT'); continue
             if await pg.locator('#castGo').count(): await pg.click('#castGo'); continue
             btns = pg.locator('#promptBox button:not([disabled])'); n = await btns.count()
